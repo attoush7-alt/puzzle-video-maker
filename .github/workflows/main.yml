@@ -1,28 +1,12 @@
-name: Create Puzzle Video
+
+name: SPARK KIDS Video Renderer
 
 on:
+  repository_dispatch:
+    types:
+      - spark-kids-render
+
   workflow_dispatch:
-    inputs:
-      title:
-        description: Video title
-        required: true
-        default: "اختبر ذكاءك"
-      question:
-        description: Video puzzle question
-        required: true
-        default: "هل تستطيع حل هذا اللغز؟"
-      answer:
-        description: Correct answer
-        required: true
-        default: "الإجابة هي ..."
-      question_audio:
-        description: Question audio file
-        required: true
-        default: "question.wav"
-      answer_audio:
-        description: Answer audio file
-        required: true
-        default: "answer.wav"
 
 permissions:
   contents: read
@@ -30,466 +14,53 @@ permissions:
 jobs:
   render:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 90
 
     steps:
-      - name: Checkout
+      - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Install
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install FFmpeg and Python Packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg python3-pil fonts-noto-core
-          python3 -c "from PIL import Image, ImageFont, features; print('RAQM:',features.check('raqm'))"
+          sudo apt-get install -y ffmpeg
+          python -m pip install --upgrade pip
+          pip install requests
 
-      - name: Validate Audio
+      - name: Check AgnesAI Secret
         env:
-          QA: ${{ inputs.question_audio }}
-          AA: ${{ inputs.answer_audio }}
+          AGNES_API_KEY: ${{ secrets.AGNES_API_KEY }}
         run: |
-          set -e
-          test -f "$QA"
-          test -f "$AA"
-          ffprobe -v error "$QA"
-          ffprobe -v error "$AA"
+          if [ -z "$AGNES_API_KEY" ]; then
+            echo "ERROR: AGNES_API_KEY is missing."
+            echo "Open Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+          echo "AgnesAI secret detected successfully."
 
-      - name: Create Studio Background
-        run: |
-          cat > stage.py <<'PY'
-          from PIL import Image, ImageDraw, ImageFilter
-          import math
-
-          W,H=720,1280
-          im=Image.new("RGB",(W,H),(5,10,30))
-
-          # Deep blue gradient
-          pix=im.load()
-          for y in range(H):
-              t=y/H
-              r=int(5+12*t)
-              g=int(12+18*t)
-              b=int(35+45*t)
-              for x in range(W):
-                  pix[x,y]=(r,g,b)
-
-          # Light glows
-          glow=Image.new("RGBA",(W,H),(0,0,0,0))
-          gd=ImageDraw.Draw(glow)
-
-          gd.ellipse(
-              (-250,100,500,950),
-              fill=(0,100,255,75)
-          )
-          gd.ellipse(
-              (300,100,1000,900),
-              fill=(0,160,255,65)
-          )
-          gd.ellipse(
-              (100,700,650,1450),
-              fill=(255,150,30,45)
-          )
-
-          glow=glow.filter(ImageFilter.GaussianBlur(110))
-          im=Image.alpha_composite(im.convert("RGBA"),glow)
-
-          d=ImageDraw.Draw(im)
-
-          # Background architecture
-          d.rounded_rectangle(
-              (45,100,675,1100),
-              radius=50,
-              fill=(8,22,58,255),
-              outline=(30,130,255,255),
-              width=5
-          )
-
-          d.rounded_rectangle(
-              (70,125,650,1075),
-              radius=40,
-              fill=(12,28,70,255),
-              outline=(255,190,55,255),
-              width=3
-          )
-
-          # Vertical neon strips
-          for x in [105,145,575,615]:
-              d.rounded_rectangle(
-                  (x,170,x+8,900),
-                  radius=4,
-                  fill=(30,180,255,255)
-              )
-
-          # Top decorative frame
-          d.rounded_rectangle(
-              (145,180,575,225),
-              radius=20,
-              fill=(20,60,135,255),
-              outline=(255,195,60,255),
-              width=3
-          )
-
-          # Side geometric decorations
-          d.polygon(
-              [(100,300),(180,260),(180,340)],
-              fill=(30,120,255,180)
-          )
-          d.polygon(
-              [(620,300),(540,260),(540,340)],
-              fill=(255,180,40,180)
-          )
-
-          d.ellipse(
-              (115,450,185,520),
-              fill=(20,100,255,255),
-              outline=(80,220,255,255),
-              width=5
-          )
-
-          d.ellipse(
-              (535,450,605,520),
-              fill=(255,150,20,255),
-              outline=(255,220,100,255),
-              width=5
-          )
-
-          # Lower stage
-          d.ellipse(
-              (90,900,630,1160),
-              fill=(12,35,95,255),
-              outline=(40,180,255,255),
-              width=8
-          )
-
-          d.ellipse(
-              (120,940,600,1120),
-              fill=(20,55,125,255),
-              outline=(255,190,55,255),
-              width=5
-          )
-
-          # Floor grid
-          for x in range(90,630,40):
-              d.line(
-                  (x,1080,x,1240),
-                  fill=(20,100,180,80),
-                  width=1
-              )
-
-          for y in range(1100,1240,25):
-              d.line(
-                  (70,y,650,y),
-                  fill=(20,100,180,80),
-                  width=1
-              )
-
-          # Gold decorative dots
-          for x in [130,590]:
-              for y in [650,700,750,800]:
-                  d.ellipse(
-                      (x-5,y-5,x+5,y+5),
-                      fill=(255,195,60,255)
-                  )
-
-          im.convert("RGB").save("stage.png")
-          print("Stage background created.")
-          PY
-
-          python3 stage.py
-          test -s stage.png
-
-      - name: Create Premium Graphics
+      - name: Generate Story Video
         env:
-          TITLE: ${{ inputs.title }}
-          QUESTION: ${{ inputs.question }}
-          ANSWER: ${{ inputs.answer }}
+          AGNES_API_KEY: ${{ secrets.AGNES_API_KEY }}
+          GITHUB_EVENT_PATH: ${{ github.event_path }}
         run: |
-          cat > graphics.py <<'PY'
-          from PIL import Image, ImageDraw, ImageFont, features
-          import os
+          python render.py
 
-          if not features.check("raqm"):
-              raise RuntimeError("Pillow RAQM Arabic shaping unavailable")
-
-          W,H=720,1280
-          os.makedirs("graphics",exist_ok=True)
-          FONT_PATH="/usr/share/fonts/truetype/noto/NotoSansArabic-Bold.ttf"
-          LAYOUT=ImageFont.Layout.RAQM
-
-          def font(size):
-              return ImageFont.truetype(
-                  FONT_PATH,size,layout_engine=LAYOUT
-              )
-
-          def measure(text,f):
-              return f.getlength(text,direction="rtl",language="ar")
-
-          def wrap(text,f,maxw):
-              words=str(text).split()
-              lines=[]
-              current=""
-              for word in words:
-                  test=(current+" "+word).strip()
-                  if measure(test,f)<=maxw:
-                      current=test
-                  else:
-                      if current:
-                          lines.append(current)
-                      current=word
-              if current:
-                  lines.append(current)
-              return lines
-
-          def fit(text,maxw,maxh,start=64,minimum=28):
-              for size in range(start,minimum-1,-2):
-                  f=font(size)
-                  lines=wrap(text,f,maxw)
-                  lh=int(size*1.5)
-                  if len(lines)*lh<=maxh:
-                      return f,lines,lh
-              f=font(minimum)
-              lines=wrap(text,f,maxw)
-              return f,lines,int(minimum*1.5)
-
-          def draw_center(d,text,xy,f,fill,stroke=2):
-              d.text(
-                  xy,text,font=f,fill=fill,anchor="mm",
-                  direction="rtl",language="ar",
-                  stroke_width=stroke,
-                  stroke_fill=(5,15,40,255)
-              )
-
-          def draw_lines(d,lines,f,lh,cy,fill):
-              total=len(lines)*lh
-              y=cy-total/2+lh/2
-              for line in lines:
-                  draw_center(
-                      d,line,(360,y),f,fill,3
-                  )
-                  y+=lh
-
-          def rounded(d,box,r,fill,outline,width=2):
-              d.rounded_rectangle(
-                  box,radius=r,fill=fill,
-                  outline=outline,width=width
-              )
-
-          def base():
-              im=Image.new("RGBA",(W,H),(0,0,0,0))
-              d=ImageDraw.Draw(im)
-              rounded(
-                  d,(35,160,685,1120),42,
-                  (5,14,38,218),(55,190,255,255),4
-              )
-              rounded(
-                  d,(49,174,671,1106),35,
-                  (12,27,65,190),(255,190,60,255),2
-              )
-              return im,d
-
-          def header(d,text):
-              rounded(
-                  d,(85,210,635,340),30,
-                  (20,55,135,245),(255,195,65,255),4
-              )
-              f,lines,lh=fit(text,450,90,52,30)
-              draw_lines(d,lines,f,lh,275,(255,220,115,255))
-
-          def question_box(d,text,box):
-              rounded(
-                  d,box,35,
-                  (8,24,70,245),(60,180,255,255),4
-              )
-              x1,y1,x2,y2=box
-              f,lines,lh=fit(
-                  text,x2-x1-90,y2-y1-75,68,30
-              )
-              draw_lines(
-                  d,lines,f,lh,(y1+y2)/2,
-                  (255,255,255,255)
-              )
-
-          def footer(d,text):
-              rounded(
-                  d,(120,900,600,1015),28,
-                  (15,40,100,245),(255,195,60,255),3
-              )
-              f,lines,lh=fit(text,400,75,34,22)
-              draw_lines(
-                  d,lines,f,lh,957,(255,220,115,255)
-              )
-
-          def save(im,name):
-              im.save("graphics/"+name+".png")
-
-          # Intro
-          im,d=base()
-          header(d,os.environ["TITLE"])
-          question_box(d,"استعد للتحدي!",(100,440,620,760))
-          footer(d,"اختبر قوة ذكائك")
-          save(im,"intro")
-
-          # Question
-          im,d=base()
-          header(d,"لغز اليوم")
-          question_box(
-              d,os.environ["QUESTION"],(75,390,645,830)
-          )
-          footer(d,"فكر قبل أن تجيب")
-          save(im,"question")
-
-          # Countdown
-          for n in range(7,0,-1):
-              im,d=base()
-              header(d,"فكر جيدًا")
-              question_box(
-                  d,os.environ["QUESTION"],(75,370,645,700)
-              )
-              rounded(
-                  d,(255,760,465,970),105,
-                  (10,35,110,255),(255,195,60,255),8
-              )
-              draw_center(
-                  d,str(n),(360,865),font(150),
-                  (255,255,255,255),5
-              )
-              footer(d,"الوقت المتبقي")
-              save(im,"timer"+str(n))
-
-          # Pause
-          im,d=base()
-          header(d,"هل عرفت الحل؟")
-          question_box(
-              d,os.environ["QUESTION"],(75,390,645,830)
-          )
-          footer(d,"استعد لكشف الإجابة")
-          save(im,"pause")
-
-          # Answer
-          im,d=base()
-          header(d,"الحل الصحيح")
-          question_box(
-              d,os.environ["ANSWER"],(75,430,645,820)
-          )
-          footer(d,"هل كانت إجابتك صحيحة؟")
-          save(im,"answer")
-
-          # Outro
-          im,d=base()
-          header(d,"أحسنت التفكير!")
-          question_box(
-              d,"هل استطعت حل اللغز؟",(75,430,645,800)
-          )
-          footer(d,"تابع المزيد من الألغاز")
-          save(im,"outro")
-
-          print("Graphics created.")
-          PY
-
-          python3 graphics.py
-
-      - name: Render Video and Assemble
-        env:
-          QA: ${{ inputs.question_audio }}
-          AA: ${{ inputs.answer_audio }}
-        run: |
-          set -e
-          mkdir -p segments
-
-          QD=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$QA")
-          AD=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$AA")
-
-          test -s stage.png
-
-          make_segment() {
-            NAME="$1"
-            OVER="$2"
-            DUR="$3"
-            AUD="$4"
-
-            if [ "$AUD" = "silence" ]; then
-              ffmpeg -y -loglevel error \
-                -loop 1 -i stage.png \
-                -loop 1 -i "$OVER" \
-                -f lavfi -i "anullsrc=r=44100:cl=stereo" \
-                -filter_complex \
-                "[0:v]scale=720:1280,zoompan=z='min(zoom+0.0004,1.08)':d=1:s=720x1280:fps=24,format=yuv420p[v0];[v0][1:v]overlay=0:0,format=yuv420p[v]" \
-                -map "[v]" -map 2:a \
-                -t "$DUR" -r 24 \
-                -c:v libx264 -preset ultrafast -crf 23 \
-                -c:a aac -b:a 128k -ar 44100 \
-                -shortest "segments/$NAME.mp4"
-            else
-              ffmpeg -y -loglevel error \
-                -loop 1 -i stage.png \
-                -loop 1 -i "$OVER" \
-                -i "$AUD" \
-                -filter_complex \
-                "[0:v]scale=720:1280,zoompan=z='min(zoom+0.0004,1.08)':d=1:s=720x1280:fps=24,format=yuv420p[v0];[v0][1:v]overlay=0:0,format=yuv420p[v];[2:a]aresample=44100,aformat=channel_layouts=stereo[a]" \
-                -map "[v]" -map "[a]" \
-                -t "$DUR" -r 24 \
-                -c:v libx264 -preset ultrafast -crf 23 \
-                -c:a aac -b:a 128k -ar 44100 \
-                "segments/$NAME.mp4"
-            fi
-          }
-
-          # Intro
-          make_segment intro graphics/intro.png 3 silence
-
-          # Question
-          make_segment question graphics/question.png "$QD" "$QA"
-
-          # Countdown
-          for N in 7 6 5 4 3 2 1; do
-            make_segment "timer$N" "graphics/timer$N.png" 1 silence
-          done
-
-          # Pause
-          make_segment pause graphics/pause.png 1.5 silence
-
-          # Answer
-          make_segment answer graphics/answer.png "$AD" "$AA"
-
-          # Outro
-          make_segment outro graphics/outro.png 3 silence
-
-          # Assembly order
-          cat > concat.txt <<'EOF'
-          file 'segments/intro.mp4'
-          file 'segments/question.mp4'
-          file 'segments/timer7.mp4'
-          file 'segments/timer6.mp4'
-          file 'segments/timer5.mp4'
-          file 'segments/timer4.mp4'
-          file 'segments/timer3.mp4'
-          file 'segments/timer2.mp4'
-          file 'segments/timer1.mp4'
-          file 'segments/pause.mp4'
-          file 'segments/answer.mp4'
-          file 'segments/outro.mp4'
-          EOF
-
-          ffmpeg -y -loglevel error \
-            -f concat -safe 0 -i concat.txt \
-            -c:v libx264 -preset ultrafast -crf 23 \
-            -c:a aac -b:a 128k \
-            -pix_fmt yuv420p -movflags +faststart \
-            puzzle-video.mp4
-
-          # Final verification
-          ffprobe -v error -show_entries stream=codec_type \
-            -of csv=p=0 puzzle-video.mp4 > streams.txt
-
-          grep -q video streams.txt
-          grep -q audio streams.txt
-
-          test -s puzzle-video.mp4
-
-          echo "Video and audio verified."
-
-      - name: Upload final video
+      - name: Upload Generated Video
+        if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: puzzle-video
-          path: puzzle-video.mp4
+          name: spark-kids-video
+          path: output/spark-kids.mp4
+          if-no-files-found: error
           retention-days: 7
+
+      - name: Report Failure
+        if: failure()
+        run: |
+          echo "SPARK KIDS rendering failed."
+          echo "Check the previous step logs for details."
